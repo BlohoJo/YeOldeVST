@@ -13,6 +13,10 @@ Install (pick the format your DAW uses, or both):
         ~/.vst3                  (just you)
      or /usr/lib/vst3            (all users)
 
+  Audio editors that take one plugin per VST3 file: also copy the "YeOldeVST Effect.vst3"
+  folder there. It holds only the effect, listed as "YeOldeVST FX". DAWs do not need it
+  (YeOldeVST.vst3 already has the effect).
+
 Then rescan plugins in your DAW. Add "YeOldeVST Instrument", "YeOldeVST Instrument (multi-out)"
 or "YeOldeVST Effect" to a track, open its window, add the folders with your VST2 .so plugins
 (often ~/.vst or /usr/lib/vst) and press Scan. Double-click a plugin to load it.

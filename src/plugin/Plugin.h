@@ -28,7 +28,12 @@ constexpr uint32_t kGenericParams = 256;
 // Stereo output pairs of the multi-out instrument (Kontakt "16out" style plugins).
 constexpr uint32_t kMultiOutPairs = 16;
 
-enum class Flavour { Instrument, Effect, InstrumentMulti };
+// EffectSolo is the effect again, under its own id and name: it is the only class of the
+// separate "YeOldeVST Effect.vst3" bundle, for audio editors (iZotope RX, ...) that take one
+// plugin per VST3 file and only ever look at the first class of YeOldeVST.vst3 (the instrument).
+enum class Flavour { Instrument, Effect, InstrumentMulti, EffectSolo };
+
+inline bool isEffectFlavour(Flavour f) { return f == Flavour::Effect || f == Flavour::EffectSolo; }
 
 // One process-wide set of settings / database / scanner shared by every instance.
 struct Shared {

@@ -10,6 +10,10 @@ Install (pick the format your DAW uses, or both):
         %LOCALAPPDATA%\Programs\Common\VST3   (just you)
      or C:\Program Files\Common Files\VST3    (all users)
 
+  Audio editors (iZotope RX, and others that take one plugin per VST3 file): copy the
+  "YeOldeVST Effect.vst3" folder to the same VST3 folder. It holds only the effect, listed
+  as "YeOldeVST FX". DAWs do not need it (YeOldeVST.vst3 already has the effect).
+
 Then rescan plugins in your DAW. Add "YeOldeVST Instrument", "YeOldeVST Instrument (multi-out)"
 or "YeOldeVST Effect" to a track, open its window, add the folders with your old VST2 .dll
 plugins and press Scan. Double-click a plugin to load it.

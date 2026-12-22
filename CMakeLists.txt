@@ -33,6 +33,10 @@ endif()
 # The plugin itself is 64-bit only. A 32-bit configure builds just the 32-bit helper exe.
 if(YOV_BITS EQUAL 64)
   option(YOV_BUILD_PLUGIN "Build the CLAP/VST3 plugin" ON)
+  # A second VST3 bundle, "YeOldeVST Effect.vst3", whose factory has one class: the effect. For
+  # audio editors (iZotope RX ...) that only read the first class of a .vst3 (in YeOldeVST.vst3
+  # that is the instrument) and so never offered the effect. DAWs keep using YeOldeVST.vst3.
+  option(YOV_EFFECT_ONLY_VST3 "Also build the effect-only VST3 bundle (YeOldeVST Effect.vst3)" ON)
 else()
   set(YOV_BUILD_PLUGIN OFF)
 endif()
@@ -205,6 +209,8 @@ add_library(yov_plugin_impl STATIC
   src/plugin/Morph.cpp
 )
 target_link_libraries(yov_plugin_impl PUBLIC yov_core clap)
+# The version the plugin reports to hosts is the project version (one place to bump).
+target_compile_definitions(yov_plugin_impl PRIVATE YOV_VERSION_STRING="${PROJECT_VERSION}")
 yov_warnings(yov_plugin_impl)
 if(WIN32)
   target_sources(yov_plugin_impl PRIVATE src/plugin/win/Win32Gui.cpp src/plugin/win/FileDialog.cpp)
@@ -236,7 +242,11 @@ if(YOV_IMGUI)
   endif()
 endif()
 
-foreach(fmt clap vst3)
+set(_yov_formats clap vst3)
+if(YOV_EFFECT_ONLY_VST3)
+  list(APPEND _yov_formats vst3fx)
+endif()
+foreach(fmt ${_yov_formats})
   add_library(yov_${fmt} MODULE
     src/plugin/entry.cpp
     ${YOV_EMBEDDED_SOURCE}
@@ -254,13 +264,25 @@ foreach(fmt clap vst3)
 endforeach()
 
 set_target_properties(yov_clap PROPERTIES OUTPUT_NAME "YeOldeVST" SUFFIX ".clap" PREFIX "")
-if(WIN32)
-  target_add_vst3_wrapper(TARGET yov_vst3 OUTPUT_NAME "YeOldeVST" WINDOWS_FOLDER_VST3 TRUE)
-else()
-  target_add_vst3_wrapper(TARGET yov_vst3 OUTPUT_NAME "YeOldeVST")
+
+# The VST3 bundles: YeOldeVST.vst3 (all three flavours) and, with YOV_EFFECT_ONLY_VST3, the
+# one-class YeOldeVST Effect.vst3 (entry.cpp built with YOV_EFFECT_ONLY).
+set(_yov_vst3_targets yov_vst3)
+set(_yov_vst3_names "YeOldeVST")
+if(YOV_EFFECT_ONLY_VST3)
+  target_compile_definitions(yov_vst3fx PRIVATE YOV_EFFECT_ONLY)
+  list(APPEND _yov_vst3_targets yov_vst3fx)
+  list(APPEND _yov_vst3_names "YeOldeVST Effect")
 endif()
-# clap-wrapper's sources are C++17 (u8string / fmt pointer formatting changed in C++20).
-set_target_properties(yov_vst3-clap-wrapper-vst3-lib PROPERTIES CXX_STANDARD 17)
+foreach(_tgt _name IN ZIP_LISTS _yov_vst3_targets _yov_vst3_names)
+  if(WIN32)
+    target_add_vst3_wrapper(TARGET ${_tgt} OUTPUT_NAME "${_name}" WINDOWS_FOLDER_VST3 TRUE)
+  else()
+    target_add_vst3_wrapper(TARGET ${_tgt} OUTPUT_NAME "${_name}")
+  endif()
+  # clap-wrapper's sources are C++17 (u8string / fmt pointer formatting changed in C++20).
+  set_target_properties(${_tgt}-clap-wrapper-vst3-lib PROPERTIES CXX_STANDARD 17)
+endforeach()
 # clap-wrapper truncates a VST3 MIDI controller value to an integer. From a host that keeps values
 # in float precision, sustain 64 then arrives as 63 (pedal up) and a centred bend as 8191. Build
 # a copy of its VST3 process.cpp that rounds instead (the submodule itself stays untouched).
@@ -289,9 +311,11 @@ string(REPLACE "#include \"parameter.h\"" "#include \"${_cw_dir}/parameter.h\"" 
 string(REPLACE "#include \"../clap/" "#include \"${_cw_dir}/../clap/" _cw_rounded "${_cw_rounded}")
 set(_cw_patched ${CMAKE_BINARY_DIR}/clap-wrapper-patched/vst3_process.cpp)
 file(CONFIGURE OUTPUT ${_cw_patched} CONTENT "${_cw_rounded}" @ONLY)
-get_target_property(_cw_sources yov_vst3-clap-wrapper-vst3-lib SOURCES)
-list(TRANSFORM _cw_sources REPLACE ".*/src/detail/vst3/process\\.cpp$" ${_cw_patched})
-set_target_properties(yov_vst3-clap-wrapper-vst3-lib PROPERTIES SOURCES "${_cw_sources}")
+foreach(_tgt ${_yov_vst3_targets})
+  get_target_property(_cw_sources ${_tgt}-clap-wrapper-vst3-lib SOURCES)
+  list(TRANSFORM _cw_sources REPLACE ".*/src/detail/vst3/process\\.cpp$" ${_cw_patched})
+  set_target_properties(${_tgt}-clap-wrapper-vst3-lib PROPERTIES SOURCES "${_cw_sources}")
+endforeach()
 if(NOT MSVC AND TARGET clap-wrapper-compile-options)
   # It builds with -Werror; this VST3 SDK deprecates functions it still calls.
   get_target_property(_cw_opts clap-wrapper-compile-options INTERFACE_COMPILE_OPTIONS)

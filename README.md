@@ -17,6 +17,13 @@ It comes in three flavours, all in the same file:
 Every flavour also has a MIDI output, which carries whatever the hosted plugin sends
 (arpeggiators, MIDI generators).
 
+The VST3 build also comes as a second, effect-only bundle, **`YeOldeVST Effect.vst3`**, whose one
+class is listed as **YeOldeVST FX** (same stereo in / MIDI in / stereo out effect). It is for
+audio editors such as iZotope RX that take one plugin per `.vst3` file and only look at the
+first class of `YeOldeVST.vst3` (the instrument), so they showed YeOldeVST as "not an audio
+effect" and never offered the effect. DAWs do not need it: `YeOldeVST.vst3` already has the
+effect. The two bundles can be installed side by side (different class ids).
+
 ## Screenshots
 
 The plugin browser: your scanned VST2 plugins with their test results. Copies of the same plugin
@@ -132,11 +139,14 @@ Download the build for your system from the
 **Windows** (`YeOldeVST-1.5.0-win64.zip`): copy `YeOldeVST.clap` to
 `%LOCALAPPDATA%\Programs\Common\CLAP` or `C:\Program Files\Common Files\CLAP`. Copy the
 `YeOldeVST.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3` or
-`C:\Program Files\Common Files\VST3`.
+`C:\Program Files\Common Files\VST3`. For audio editors that take one plugin per VST3 file
+(iZotope RX ...), also copy the `YeOldeVST Effect.vst3` folder there and rescan; it appears as
+"YeOldeVST FX".
 
 **Linux** (`YeOldeVST-1.5.0-linux-x86_64.tar.gz`, x86_64, glibc 2.35 or newer: Ubuntu 22.04,
 Debian 12, Fedora 36 and later): copy `YeOldeVST.clap` to `~/.clap` (or `/usr/lib/clap`) and the
-`YeOldeVST.vst3` folder to `~/.vst3` (or `/usr/lib/vst3`). It hosts native Linux VST2 plugins
+`YeOldeVST.vst3` folder (and, for audio editors that take one plugin per VST3 file, the
+`YeOldeVST Effect.vst3` folder) to `~/.vst3` (or `/usr/lib/vst3`). It hosts native Linux VST2 plugins
 (`.so`); the usual Linux VST2 folders that exist (`~/.vst`, `~/.lxvst`, `/usr/lib/vst`,
 `/usr/lib/lxvst`, `$VST_PATH` ...) are suggested on first start. Windows `.dll` plugins need the
 Windows version.
@@ -157,6 +167,7 @@ The build has these outputs in `build/Release`:
 
 - `YeOldeVST.clap`
 - the `YeOldeVST.vst3` bundle
+- the `YeOldeVST Effect.vst3` bundle (effect only; `-DYOV_EFFECT_ONLY_VST3=OFF` leaves it out)
 - `YeOldeVST-Host64.exe`
 - `yov_clap_test.exe`
 - `YovTest64.dll`, a test VST2 plugin (6 outputs, echoes notes back as MIDI)
@@ -175,7 +186,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-The outputs are `build/YeOldeVST.clap`, `build/Release/YeOldeVST.vst3`, `build/YeOldeVST-Host64`,
+The outputs are `build/YeOldeVST.clap`, `build/Release/YeOldeVST.vst3`,
+`build/Release/YeOldeVST Effect.vst3` (effect only; `-DYOV_EFFECT_ONLY_VST3=OFF` leaves it out),
+`build/YeOldeVST-Host64`,
 `build/yov_clap_test` and `build/YovTest64.so` (the test plugin, here with a small X11 editor).
 With `xvfb` installed, scans run on a hidden display.
 
