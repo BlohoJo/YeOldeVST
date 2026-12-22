@@ -13,7 +13,11 @@ using namespace vst2;
 
 namespace yov {
 
-static const char* kVersion = "1.4.1";
+#ifdef YOV_VERSION_STRING
+static const char* kVersion = YOV_VERSION_STRING;  // the project version, from CMake
+#else
+static const char* kVersion = "1.5.0";
+#endif
 
 static std::atomic<Shared*> gShared{nullptr};
 
@@ -76,9 +80,26 @@ static const clap_plugin_descriptor_t kInstrumentMultiDesc = {
     kInstrumentFeatures,
 };
 
+// The effect alone, as shipped in the separate "YeOldeVST Effect.vst3" bundle (see Flavour).
+// A different id (and so VST3 class id) from kEffectDesc: two VST3 modules must not export the
+// same class id, and a DAW with both bundles installed tells the two entries apart by name.
+static const clap_plugin_descriptor_t kEffectSoloDesc = {
+    CLAP_VERSION_INIT,
+    "com.thefirstboss.yeoldevst.fx",
+    "YeOldeVST FX",
+    "Elrinth",
+    "https://github.com/Elrinth/YeOldeVST",
+    "",
+    "",
+    kVersion,
+    "Hosts old VST 1.x/2.x effects (32-bit and 64-bit); effect-only build for audio editors",
+    kEffectFeatures,
+};
+
 const clap_plugin_descriptor_t* Plugin::descriptor(Flavour flavour) {
   switch (flavour) {
     case Flavour::Effect: return &kEffectDesc;
+    case Flavour::EffectSolo: return &kEffectSoloDesc;
     case Flavour::InstrumentMulti: return &kInstrumentMultiDesc;
     default: return &kInstrumentDesc;
   }
@@ -262,7 +283,7 @@ struct PluginGlue {
 // ---------------------------------------------------------------------------------------------
 
 Plugin::Plugin(const clap_host_t* host, Flavour flavour)
-    : host_(host), instrument_(flavour != Flavour::Effect) {
+    : host_(host), instrument_(!isEffectFlavour(flavour)) {
   outPairs_ = flavour == Flavour::InstrumentMulti ? kMultiOutPairs : 1;
   plugin_.desc = descriptor(flavour);
   plugin_.plugin_data = this;

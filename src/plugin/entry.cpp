@@ -1,5 +1,10 @@
 // clap_entry: exposes the instrument and effect flavours. The VST3 build gets the same entry and
 // clap-wrapper turns it into a VST3 factory.
+//
+// Built with YOV_EFFECT_ONLY, the entry exposes a single class, the effect (as "YeOldeVST FX"):
+// that is the "YeOldeVST Effect.vst3" bundle. Some audio editors (iZotope RX among them) treat
+// a .vst3 file as one plugin and only look at its first class, which in YeOldeVST.vst3 is the
+// instrument, so they never saw the effect; a one-class bundle gives them nothing else to pick.
 #include "common/Seh.h"
 #include "plugin/Gui.h"
 #include "plugin/Plugin.h"
@@ -11,8 +16,12 @@
 
 namespace {
 
+#ifdef YOV_EFFECT_ONLY
+constexpr yov::Flavour kFlavours[] = {yov::Flavour::EffectSolo};
+#else
 constexpr yov::Flavour kFlavours[] = {yov::Flavour::Instrument, yov::Flavour::Effect,
                                       yov::Flavour::InstrumentMulti};
+#endif
 
 uint32_t factoryCount(const clap_plugin_factory_t*) { return (uint32_t)std::size(kFlavours); }
 
