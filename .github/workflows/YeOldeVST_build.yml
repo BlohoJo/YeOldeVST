@@ -7,15 +7,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
     name: Windows x64
     runs-on: windows-2022
     timeout-minutes: 60
-    permissions:
-      contents: write # for attaching the zip to a draft release on v* tags
     defaults:
       run:
         shell: pwsh
@@ -139,24 +137,12 @@ jobs:
         timeout-minutes: 10
         run: |
           $PSNativeCommandUseErrorActionPreference = $false # exit codes are checked below
-          "### VST3 validator" >> $env:GITHUB_STEP_SUMMARY
-          foreach ($bundle in @("YeOldeVST.vst3", "YeOldeVST Effect.vst3")) {
-            $out = & build-vst3sdk/bin/Release/validator.exe "build/Release/$bundle" | Out-String
-            $code = $LASTEXITCODE
-            Write-Host $out
-            $result = ($out -split "`n" | Where-Object { $_ -match '^Result:' } | Select-Object -Last 1)
-            "`n$bundle`: $result" >> $env:GITHUB_STEP_SUMMARY
-            if ($code -ne 0 -or $result -notmatch ' 0 tests failed') { throw "VST3 validator failed on $bundle (exit $code)" }
-            if ($bundle -eq "YeOldeVST Effect.vst3") {
-              # The effect-only bundle must expose one class, the effect (that is what audio editors
-              # which only read a module's first class get). The validator lists every class.
-              $classes = @($out -split "`n" | Where-Object { $_ -match '^\s*Class Info \d+:' })
-              $subcats = @($out -split "`n" | Where-Object { $_ -match 'subCategories = ' })
-              if ($classes.Count -ne 1 -or $out -notmatch 'name = YeOldeVST FX' -or ($subcats -join ' ') -notmatch 'subCategories = Fx') {
-                throw "YeOldeVST Effect.vst3 must contain exactly one class, 'YeOldeVST FX' with subCategories Fx (got $($classes.Count) classes)"
-              }
-            }
-          }
+          $out = & build-vst3sdk/bin/Release/validator.exe build/Release/YeOldeVST.vst3 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          $result = ($out -split "`n" | Where-Object { $_ -match '^Result:' } | Select-Object -Last 1)
+          "### VST3 validator`n`n$result" >> $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0 -or $result -notmatch ' 0 tests failed') { throw "VST3 validator failed (exit $code)" }
 
       - name: Package
         id: package
@@ -167,7 +153,6 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item build/Release/YeOldeVST.clap $dir
           Copy-Item build/Release/YeOldeVST.vst3 $dir -Recurse
-          Copy-Item "build/Release/YeOldeVST Effect.vst3" $dir -Recurse
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.txt $dir
           (Get-Content packaging/INSTALL.txt -Raw).Replace('@VERSION@', $v) |
             Set-Content "$dir/INSTALL.txt" -NoNewline -Encoding ascii
@@ -182,38 +167,12 @@ jobs:
           path: dist/${{ steps.package.outputs.name }}.zip
           if-no-files-found: error
 
-      - name: Attach to draft release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $false # exit codes are checked below
-          $tag = $env:GITHUB_REF_NAME
-          $v = "${{ steps.version.outputs.version }}"
-          $zip = "${{ steps.package.outputs.zip }}"
-          # The Linux job may create the draft at the same moment: retry a few times.
-          for ($attempt = 1; $attempt -le 5; $attempt++) {
-            $draft = gh release view $tag --json isDraft -q .isDraft 2>$null
-            if ($LASTEXITCODE -eq 0) {
-              # Never replace the zip of a release that is already published.
-              if ($draft -ne 'true') { throw "release $tag is already published" }
-              gh release upload $tag $zip --clobber
-            } else {
-              gh release create $tag $zip --draft --verify-tag --title "YeOldeVST $v" --notes "YeOldeVST $v for Windows 64-bit and Linux x86_64."
-            }
-            if ($LASTEXITCODE -eq 0) { exit 0 }
-            Start-Sleep -Seconds 10
-          }
-          throw "could not attach $zip to $tag"
-
   # Linux: native Linux VST2 plugins (.so). Built on Ubuntu 22.04 so the result runs on glibc
   # 2.35 and newer (Ubuntu 22.04+, Debian 12+, Fedora 36+...).
   linux:
     name: Linux x86_64
     runs-on: ubuntu-22.04
     timeout-minutes: 60
-    permissions:
-      contents: write # for attaching the tarball to a draft release on v* tags
     defaults:
       run:
         shell: bash
@@ -294,22 +253,11 @@ jobs:
       - name: Validate VST3
         timeout-minutes: 10
         run: |
-          echo "### VST3 validator (Linux)" >> "$GITHUB_STEP_SUMMARY"
-          for bundle in "YeOldeVST.vst3" "YeOldeVST Effect.vst3"; do
-            out=$(xvfb-run -a build-vst3sdk/bin/Release/validator "build/Release/$bundle" 2>&1); code=$?
-            echo "$out"
-            result=$(grep '^Result:' <<<"$out" | tail -1)
-            echo -e "\n$bundle: $result" >> "$GITHUB_STEP_SUMMARY"
-            [ $code -eq 0 ] && grep -q ' 0 tests failed' <<<"$result" || { echo "VST3 validator failed on $bundle (exit $code)"; exit 1; }
-            if [ "$bundle" = "YeOldeVST Effect.vst3" ]; then
-              # The effect-only bundle must expose one class, the effect (that is what audio editors
-              # which only read a module's first class get). The validator lists every class.
-              classes=$(grep -c '^\s*Class Info [0-9]*:' <<<"$out")
-              if [ "$classes" != 1 ] || ! grep -q 'name = YeOldeVST FX' <<<"$out" || ! grep -q 'subCategories = Fx' <<<"$out"; then
-                echo "YeOldeVST Effect.vst3 must contain exactly one class, 'YeOldeVST FX' with subCategories Fx (got $classes classes)"; exit 1
-              fi
-            fi
-          done
+          out=$(xvfb-run -a build-vst3sdk/bin/Release/validator build/Release/YeOldeVST.vst3 2>&1); code=$?
+          echo "$out"
+          result=$(grep '^Result:' <<<"$out" | tail -1)
+          echo -e "### VST3 validator (Linux)\n\n$result" >> "$GITHUB_STEP_SUMMARY"
+          [ $code -eq 0 ] && grep -q ' 0 tests failed' <<<"$result" || { echo "VST3 validator failed (exit $code)"; exit 1; }
 
       - name: Package
         id: package
@@ -319,7 +267,7 @@ jobs:
           dir=dist/$name
           mkdir -p "$dir"
           cp build/YeOldeVST.clap "$dir/"
-          cp -r build/Release/YeOldeVST.vst3 "build/Release/YeOldeVST Effect.vst3" "$dir/"
+          cp -r build/Release/YeOldeVST.vst3 "$dir/"
           cp README.md LICENSE THIRD_PARTY_LICENSES.txt "$dir/"
           sed "s/@VERSION@/$v/" packaging/INSTALL-linux.txt > "$dir/INSTALL.txt"
           tarball=dist/$name-linux-x86_64.tar.gz
@@ -333,27 +281,88 @@ jobs:
           path: dist/${{ steps.package.outputs.name }}.tar.gz
           if-no-files-found: error
 
-      - name: Attach to draft release
-        if: startsWith(github.ref, 'refs/tags/v')
+  # Draft release: runs after both platform jobs, downloads all artifacts,
+  # creates (or updates) a single draft GitHub Release.
+  release:
+    name: Draft release
+    if: always() && !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: CMakeLists.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Read version
+        id: version
+        run: |
+          v=$(sed -n 's/^project(YeOldeVST VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ -n "$v" ] || { echo "no version in CMakeLists.txt"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Decide tag
+        id: tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "title=YeOldeVST ${{ steps.version.outputs.version }}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            sha=${GITHUB_SHA::7}
+            echo "tag=dev-$sha" >> "$GITHUB_OUTPUT"
+            echo "title=YeOldeVST ${{ steps.version.outputs.version }} (dev $sha)" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: List downloaded files
+        run: find artifacts -type f | sort
+
+      - name: Create or update draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          TITLE: ${{ steps.tag.outputs.title }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          tag=$GITHUB_REF_NAME
-          v=${{ steps.version.outputs.version }}
-          file=${{ steps.package.outputs.tarball }}
-          # The Windows job may create the draft at the same moment: retry a few times.
-          for attempt in 1 2 3 4 5; do
-            if draft=$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null); then
-              # Never replace a file of a release that is already published.
-              [ "$draft" = true ] || { echo "release $tag is already published"; exit 1; }
-              gh release upload "$tag" "$file" --clobber && exit 0
-            else
-              gh release create "$tag" "$file" --draft --verify-tag --title "YeOldeVST $v" \
-                --notes "YeOldeVST $v for Windows 64-bit and Linux x86_64." && exit 0
+          # Collect every .zip and .tar.gz from the downloaded artifacts.
+          files=()
+          while IFS= read -r f; do files+=("$f"); done < <(find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \))
+          echo "Uploading ${#files[@]} file(s): ${files[*]}"
+
+          # For tag pushes the tag already exists; for branch/dispatch pushes we create it.
+          tag_flags=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag_flags+=(--verify-tag)
+          else
+            tag_flags+=(--target "$GITHUB_SHA")
+          fi
+
+          prerelease_flag=""
+          if [ "$PRERELEASE" = "true" ]; then
+            prerelease_flag="--prerelease"
+          fi
+
+          notes="YeOldeVST $VERSION for Windows 64-bit and Linux x86_64."
+
+          # If a draft already exists for this tag (possible on retry), upload to it.
+          if draft=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" != "true" ]; then
+              echo "::error::Release $TAG is already published — not overwriting."
+              exit 1
             fi
-            sleep 10
-          done
-          echo "could not attach $file to $tag"; exit 1
+            echo "Draft $TAG exists, uploading assets."
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --draft $prerelease_flag "${tag_flags[@]}" \
+              --title "$TITLE" --notes "$notes"
+          fi
 
   # macOS: YeOldeVST does not build on macOS yet. Once the port lands, remove `if: false`
   # (and the WIN32-only check in CMakeLists.txt) to get a universal build.
