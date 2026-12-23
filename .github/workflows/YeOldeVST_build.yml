@@ -133,16 +133,34 @@ jobs:
             -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF
           cmake --build build-vst3sdk --config Release --target validator
 
-      - name: Validate VST3
-        timeout-minutes: 10
+      - name: Validate VST3 bundles
+        timeout-minutes: 15
         run: |
           $PSNativeCommandUseErrorActionPreference = $false # exit codes are checked below
-          $out = & build-vst3sdk/bin/Release/validator.exe build/Release/YeOldeVST.vst3 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $out
-          $result = ($out -split "`n" | Where-Object { $_ -match '^Result:' } | Select-Object -Last 1)
-          "### VST3 validator`n`n$result" >> $env:GITHUB_STEP_SUMMARY
-          if ($code -ne 0 -or $result -notmatch ' 0 tests failed') { throw "VST3 validator failed (exit $code)" }
+          # Each split bundle must expose exactly one class, and it must be the right one.
+          $expect = @{
+            "YeOldeVST.vst3"                      = @("YeOldeVST Instrument", "YeOldeVST Effect", "YeOldeVST Instrument (multi-out)")
+            "YeOldeVST Instrument.vst3"           = @("YeOldeVST Instrument")
+            "YeOldeVST Effect.vst3"               = @("YeOldeVST Effect")
+            "YeOldeVST Instrument Multi-Out.vst3" = @("YeOldeVST Instrument (multi-out)")
+          }
+          "### VST3 validator`n`n| Bundle | Classes | Result |`n|---|---|---|" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($bundle in $expect.Keys | Sort-Object) {
+            Write-Host "::group::$bundle"
+            $out = & build-vst3sdk/bin/Release/validator.exe "build/Release/$bundle" | Out-String
+            $code = $LASTEXITCODE
+            Write-Host $out
+            Write-Host "::endgroup::"
+            $result = ($out -split "`n" | Where-Object { $_ -match '^Result:' } | Select-Object -Last 1)
+            # The validator prints one "  name = <class>" line per class in the module.
+            $classes = @($out -split "`n" | Where-Object { $_ -match '^\s+name\s*=\s*(.+?)\s*$' } | ForEach-Object { $Matches[1] })
+            $want = $expect[$bundle]
+            $classOk = ($classes.Count -eq $want.Count) -and -not (Compare-Object $classes $want)
+            "| $bundle | $($classes -join ', ') | $result |" >> $env:GITHUB_STEP_SUMMARY
+            if ($code -ne 0 -or $result -notmatch ' 0 tests failed') { throw "VST3 validator failed for $bundle (exit $code)" }
+            if (-not $classOk) { throw "$bundle exports classes [$($classes -join ', ')], expected [$($want -join ', ')]" }
+            if ($bundle -eq "YeOldeVST Effect.vst3" -and $out -notmatch 'subCategories\s*=\s*Fx') { throw "YeOldeVST Effect.vst3 is not subCategory Fx" }
+          }
 
       - name: Package
         id: package
@@ -152,7 +170,10 @@ jobs:
           $dir = "dist/$name"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item build/Release/YeOldeVST.clap $dir
-          Copy-Item build/Release/YeOldeVST.vst3 $dir -Recurse
+          # The three one-flavour bundles ship; the combined YeOldeVST.vst3 (same class ids) does not.
+          foreach ($b in "YeOldeVST Instrument.vst3", "YeOldeVST Effect.vst3", "YeOldeVST Instrument Multi-Out.vst3") {
+            Copy-Item "build/Release/$b" $dir -Recurse
+          }
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.txt $dir
           (Get-Content packaging/INSTALL.txt -Raw).Replace('@VERSION@', $v) |
             Set-Content "$dir/INSTALL.txt" -NoNewline -Encoding ascii
@@ -160,6 +181,26 @@ jobs:
           Compress-Archive -Path $dir -DestinationPath $zip
           "zip=$zip" >> $env:GITHUB_OUTPUT
           "name=$name-win64" >> $env:GITHUB_OUTPUT
+
+      - name: Verify package contents
+        run: |
+          # What a user unzips must contain every plugin file; a packaging slip fails the build here.
+          $zip = "${{ steps.package.outputs.zip }}"
+          $v = "${{ steps.version.outputs.version }}"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $entries = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)).Entries | ForEach-Object { $_.FullName }
+          Write-Host ($entries -join "`n")
+          $must = @(
+            "YeOldeVST-$v/YeOldeVST.clap",
+            "YeOldeVST-$v/YeOldeVST Instrument.vst3/Contents/x86_64-win/YeOldeVST Instrument.vst3",
+            "YeOldeVST-$v/YeOldeVST Effect.vst3/Contents/x86_64-win/YeOldeVST Effect.vst3",
+            "YeOldeVST-$v/YeOldeVST Instrument Multi-Out.vst3/Contents/x86_64-win/YeOldeVST Instrument Multi-Out.vst3",
+            "YeOldeVST-$v/INSTALL.txt"
+          )
+          $missing = $must | Where-Object { $entries -notcontains $_ }
+          if ($missing) { throw "missing from ${zip}:`n$($missing -join "`n")" }
+          if ($entries -contains "YeOldeVST-$v/YeOldeVST.vst3/Contents/x86_64-win/YeOldeVST.vst3") { throw "combined YeOldeVST.vst3 must not ship next to the split bundles" }
+          "### Package`n`n``$zip`` contains all three VST3 bundles and the CLAP." >> $env:GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v6
         with:
@@ -250,14 +291,30 @@ jobs:
             -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF
           cmake --build build-vst3sdk --target validator
 
-      - name: Validate VST3
-        timeout-minutes: 10
+      - name: Validate VST3 bundles
+        timeout-minutes: 15
         run: |
-          out=$(xvfb-run -a build-vst3sdk/bin/Release/validator build/Release/YeOldeVST.vst3 2>&1); code=$?
-          echo "$out"
-          result=$(grep '^Result:' <<<"$out" | tail -1)
-          echo -e "### VST3 validator (Linux)\n\n$result" >> "$GITHUB_STEP_SUMMARY"
-          [ $code -eq 0 ] && grep -q ' 0 tests failed' <<<"$result" || { echo "VST3 validator failed (exit $code)"; exit 1; }
+          echo -e "### VST3 validator (Linux)\n\n| Bundle | Classes | Result |\n|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          check() {  # bundle, expected class names...
+            local bundle=$1; shift
+            echo "::group::$bundle"
+            out=$(xvfb-run -a build-vst3sdk/bin/Release/validator "build/Release/$bundle" 2>&1); code=$?
+            echo "$out"
+            echo "::endgroup::"
+            result=$(grep '^Result:' <<<"$out" | tail -1)
+            # The validator prints one "  name = <class>" line per class in the module.
+            mapfile -t classes < <(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p' <<<"$out")
+            echo "| $bundle | $(IFS=,; echo "${classes[*]}") | $result |" >> "$GITHUB_STEP_SUMMARY"
+            [ $code -eq 0 ] && grep -q ' 0 tests failed' <<<"$result" || { echo "VST3 validator failed for $bundle (exit $code)"; exit 1; }
+            [ "$(printf '%s\n' "${classes[@]}")" = "$(printf '%s\n' "$@")" ] || {
+              echo "$bundle exports classes [${classes[*]}], expected [$*]"; exit 1; }
+          }
+          check "YeOldeVST.vst3" "YeOldeVST Instrument" "YeOldeVST Effect" "YeOldeVST Instrument (multi-out)"
+          check "YeOldeVST Instrument.vst3" "YeOldeVST Instrument"
+          check "YeOldeVST Effect.vst3" "YeOldeVST Effect"
+          check "YeOldeVST Instrument Multi-Out.vst3" "YeOldeVST Instrument (multi-out)"
+          xvfb-run -a build-vst3sdk/bin/Release/validator "build/Release/YeOldeVST Effect.vst3" 2>&1 | grep -q 'subCategories *= *Fx' \
+            || { echo "YeOldeVST Effect.vst3 is not subCategory Fx"; exit 1; }
 
       - name: Package
         id: package
@@ -267,13 +324,33 @@ jobs:
           dir=dist/$name
           mkdir -p "$dir"
           cp build/YeOldeVST.clap "$dir/"
-          cp -r build/Release/YeOldeVST.vst3 "$dir/"
+          # The three one-flavour bundles ship; the combined YeOldeVST.vst3 (same class ids) does not.
+          cp -r "build/Release/YeOldeVST Instrument.vst3" "build/Release/YeOldeVST Effect.vst3" \
+                "build/Release/YeOldeVST Instrument Multi-Out.vst3" "$dir/"
           cp README.md LICENSE THIRD_PARTY_LICENSES.txt "$dir/"
           sed "s/@VERSION@/$v/" packaging/INSTALL-linux.txt > "$dir/INSTALL.txt"
           tarball=dist/$name-linux-x86_64.tar.gz
           tar -C dist -czf "$tarball" "$name"
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
           echo "name=$name-linux-x86_64" >> "$GITHUB_OUTPUT"
+
+      - name: Verify package contents
+        run: |
+          # What a user unpacks must contain every plugin file; a packaging slip fails the build here.
+          tarball=${{ steps.package.outputs.tarball }}
+          v=${{ steps.version.outputs.version }}
+          entries=$(tar -tzf "$tarball")
+          echo "$entries"
+          missing=0
+          for f in "YeOldeVST.clap" "INSTALL.txt" \
+                   "YeOldeVST Instrument.vst3/Contents/x86_64-linux/YeOldeVST Instrument.so" \
+                   "YeOldeVST Effect.vst3/Contents/x86_64-linux/YeOldeVST Effect.so" \
+                   "YeOldeVST Instrument Multi-Out.vst3/Contents/x86_64-linux/YeOldeVST Instrument Multi-Out.so"; do
+            grep -qxF "YeOldeVST-$v/$f" <<<"$entries" || { echo "missing from $tarball: $f"; missing=1; }
+          done
+          grep -qF "YeOldeVST-$v/YeOldeVST.vst3/" <<<"$entries" && { echo "combined YeOldeVST.vst3 must not ship next to the split bundles"; missing=1; }
+          [ $missing -eq 0 ]
+          echo -e "### Package (Linux)\n\n\`$tarball\` contains all three VST3 bundles and the CLAP." >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v6
         with:
@@ -348,7 +425,7 @@ jobs:
             prerelease_flag="--prerelease"
           fi
 
-          notes="YeOldeVST $VERSION for Windows 64-bit and Linux x86_64."
+          notes="YeOldeVST $VERSION for Windows 64-bit and Linux x86_64. The VST3 ships as three one-plugin bundles (Instrument, Instrument Multi-Out, Effect); delete an older combined YeOldeVST.vst3 before installing them. See INSTALL.txt."
 
           # If a draft already exists for this tag (possible on retry), upload to it.
           if draft=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
