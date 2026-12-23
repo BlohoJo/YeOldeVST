@@ -1,10 +1,14 @@
 // clap_entry: exposes the instrument and effect flavours. The VST3 build gets the same entry and
 // clap-wrapper turns it into a VST3 factory.
 //
-// Built with YOV_EFFECT_ONLY, the entry exposes a single class, the effect (as "YeOldeVST FX"):
-// that is the "YeOldeVST Effect.vst3" bundle. Some audio editors (iZotope RX among them) treat
-// a .vst3 file as one plugin and only look at its first class, which in YeOldeVST.vst3 is the
-// instrument, so they never saw the effect; a one-class bundle gives them nothing else to pick.
+// Built with YOV_SINGLE_FLAVOUR=<Instrument|Effect|InstrumentMulti>, the entry exposes that one
+// flavour only, under the same id (and so the same VST3 class id) it has in the combined entry.
+// That is how the three separate VST3 bundles ("YeOldeVST Instrument.vst3", "YeOldeVST
+// Effect.vst3", "YeOldeVST Instrument Multi-Out.vst3") are made: some audio editors (iZotope RX
+// among them) treat a .vst3 file as one plugin and only look at its first class, which in a
+// combined bundle is the instrument, so they never saw the effect. Same ids mean projects saved
+// with the combined bundle keep loading; it also means the combined bundle and the split ones
+// must not be installed side by side.
 #include "common/Seh.h"
 #include "plugin/Gui.h"
 #include "plugin/Plugin.h"
@@ -16,8 +20,8 @@
 
 namespace {
 
-#ifdef YOV_EFFECT_ONLY
-constexpr yov::Flavour kFlavours[] = {yov::Flavour::EffectSolo};
+#ifdef YOV_SINGLE_FLAVOUR
+constexpr yov::Flavour kFlavours[] = {yov::Flavour::YOV_SINGLE_FLAVOUR};
 #else
 constexpr yov::Flavour kFlavours[] = {yov::Flavour::Instrument, yov::Flavour::Effect,
                                       yov::Flavour::InstrumentMulti};

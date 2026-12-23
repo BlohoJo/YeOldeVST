@@ -6,13 +6,19 @@ Install (pick the format your DAW uses, or both):
         %LOCALAPPDATA%\Programs\Common\CLAP   (just you)
      or C:\Program Files\Common Files\CLAP    (all users)
 
-  VST3: copy the whole YeOldeVST.vst3 folder to
+  VST3: copy the whole folders
+          YeOldeVST Instrument.vst3
+          YeOldeVST Instrument Multi-Out.vst3
+          YeOldeVST Effect.vst3
+        to
         %LOCALAPPDATA%\Programs\Common\VST3   (just you)
      or C:\Program Files\Common Files\VST3    (all users)
+        Each holds one plugin. Audio editors (iZotope RX and others that load effects
+        only) just need "YeOldeVST Effect.vst3".
 
-  Audio editors (iZotope RX, and others that take one plugin per VST3 file): copy the
-  "YeOldeVST Effect.vst3" folder to the same VST3 folder. It holds only the effect, listed
-  as "YeOldeVST FX". DAWs do not need it (YeOldeVST.vst3 already has the effect).
+  UPGRADING from a release that had a single YeOldeVST.vst3 folder: delete that folder
+  from the VST3 folder first. The split bundles have the same plugin ids (saved projects
+  keep working), so with both installed every plugin would show up twice.
 
 Then rescan plugins in your DAW. Add "YeOldeVST Instrument", "YeOldeVST Instrument (multi-out)"
 or "YeOldeVST Effect" to a track, open its window, add the folders with your old VST2 .dll

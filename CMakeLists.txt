@@ -33,10 +33,13 @@ endif()
 # The plugin itself is 64-bit only. A 32-bit configure builds just the 32-bit helper exe.
 if(YOV_BITS EQUAL 64)
   option(YOV_BUILD_PLUGIN "Build the CLAP/VST3 plugin" ON)
-  # A second VST3 bundle, "YeOldeVST Effect.vst3", whose factory has one class: the effect. For
-  # audio editors (iZotope RX ...) that only read the first class of a .vst3 (in YeOldeVST.vst3
-  # that is the instrument) and so never offered the effect. DAWs keep using YeOldeVST.vst3.
-  option(YOV_EFFECT_ONLY_VST3 "Also build the effect-only VST3 bundle (YeOldeVST Effect.vst3)" ON)
+  # The VST3 is shipped as three one-class bundles ("YeOldeVST Instrument.vst3", "YeOldeVST
+  # Effect.vst3", "YeOldeVST Instrument Multi-Out.vst3"): audio editors such as iZotope RX read
+  # one plugin per .vst3 file (its first class), so in a combined bundle the effect was never
+  # seen. The combined YeOldeVST.vst3 is still built for the tests; it exports the same class
+  # ids, so install either it or the three split bundles, never both.
+  option(YOV_SPLIT_VST3 "Build the three one-flavour VST3 bundles (shipped)" ON)
+  option(YOV_COMBINED_VST3 "Build the combined YeOldeVST.vst3 (all flavours; used by the tests)" ON)
 else()
   set(YOV_BUILD_PLUGIN OFF)
 endif()
@@ -242,10 +245,28 @@ if(YOV_IMGUI)
   endif()
 endif()
 
-set(_yov_formats clap vst3)
-if(YOV_EFFECT_ONLY_VST3)
-  list(APPEND _yov_formats vst3fx)
+# One entry module per format / bundle. The VST3 bundles differ only in how entry.cpp is built.
+set(_yov_formats clap)
+set(_yov_vst3_targets)   # VST3 module targets ...
+set(_yov_vst3_names)     # ... and their bundle names
+set(_yov_vst3_flavours)  # ... and the single flavour each exposes ("" = all)
+if(YOV_COMBINED_VST3)
+  list(APPEND _yov_vst3_targets yov_vst3)
+  list(APPEND _yov_vst3_names "YeOldeVST")
+  list(APPEND _yov_vst3_flavours "ALL")
 endif()
+if(YOV_SPLIT_VST3)
+  list(APPEND _yov_vst3_targets yov_vst3_instrument yov_vst3_effect yov_vst3_multi)
+  list(APPEND _yov_vst3_names "YeOldeVST Instrument" "YeOldeVST Effect" "YeOldeVST Instrument Multi-Out")
+  list(APPEND _yov_vst3_flavours Instrument Effect InstrumentMulti)
+endif()
+if(NOT _yov_vst3_targets)
+  message(FATAL_ERROR "enable YOV_SPLIT_VST3 and/or YOV_COMBINED_VST3")
+endif()
+foreach(_tgt ${_yov_vst3_targets})
+  string(REGEX REPLACE "^yov_" "" _fmt ${_tgt})
+  list(APPEND _yov_formats ${_fmt})
+endforeach()
 foreach(fmt ${_yov_formats})
   add_library(yov_${fmt} MODULE
     src/plugin/entry.cpp
@@ -265,16 +286,12 @@ endforeach()
 
 set_target_properties(yov_clap PROPERTIES OUTPUT_NAME "YeOldeVST" SUFFIX ".clap" PREFIX "")
 
-# The VST3 bundles: YeOldeVST.vst3 (all three flavours) and, with YOV_EFFECT_ONLY_VST3, the
-# one-class YeOldeVST Effect.vst3 (entry.cpp built with YOV_EFFECT_ONLY).
-set(_yov_vst3_targets yov_vst3)
-set(_yov_vst3_names "YeOldeVST")
-if(YOV_EFFECT_ONLY_VST3)
-  target_compile_definitions(yov_vst3fx PRIVATE YOV_EFFECT_ONLY)
-  list(APPEND _yov_vst3_targets yov_vst3fx)
-  list(APPEND _yov_vst3_names "YeOldeVST Effect")
-endif()
-foreach(_tgt _name IN ZIP_LISTS _yov_vst3_targets _yov_vst3_names)
+# Wrap each VST3 module target as a bundle; the split ones get entry.cpp built with
+# YOV_SINGLE_FLAVOUR so their factory exports exactly one class.
+foreach(_tgt _name _flavour IN ZIP_LISTS _yov_vst3_targets _yov_vst3_names _yov_vst3_flavours)
+  if(NOT _flavour STREQUAL "ALL")
+    target_compile_definitions(${_tgt} PRIVATE YOV_SINGLE_FLAVOUR=${_flavour})
+  endif()
   if(WIN32)
     target_add_vst3_wrapper(TARGET ${_tgt} OUTPUT_NAME "${_name}" WINDOWS_FOLDER_VST3 TRUE)
   else()
